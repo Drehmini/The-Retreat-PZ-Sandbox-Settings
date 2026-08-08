@@ -1,0 +1,108 @@
+name: Deploy Project Zomboid Sandbox Vars
+
+on:
+  push:
+    branches:
+      - main
+    paths:
+      - "*_SandboxVars.lua"
+  workflow_dispatch:
+
+jobs:
+  deploy-and-restart:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 1
+
+      - name: Upload Sandbox Variables File
+        env:
+          PELICAN_FQDN: ${{ secrets.PELICAN_FQDN }}
+          PELICAN_API_TOKEN: ${{ secrets.PELICAN_API_TOKEN }}
+          PELICAN_SERVER_UUID: ${{ secrets.PELICAN_SERVER_UUID }}
+          PZ_SERVER_NAME: ${{ vars.PZ_SERVER_NAME }}
+        run: |
+          FILE_NAME="${PZ_SERVER_NAME}_SandboxVars.lua"
+          if [ ! -f "$FILE_NAME" ]; then
+            echo "::error::Target file '$FILE_NAME' does not exist in repository root."
+            exit 1
+          fi
+
+          # Strip protocols and trailing slashes from FQDN
+          CLEAN_FQDN=$(echo "${PELICAN_FQDN}" | sed -e 's|^https://||' -e 's|^http://||' -e 's|/$||')
+
+          echo "Requesting signed upload URL from Pelican Panel..."
+          UPLOAD_RESPONSE=$(curl -s -f -X GET \
+            "https://${CLEAN_FQDN}/api/client/servers/${PELICAN_SERVER_UUID}/files/upload" \
+            -H "Authorization: Bearer ${PELICAN_API_TOKEN}" \
+            -H "Accept: application/json")
+
+          UPLOAD_URL=$(echo "$UPLOAD_RESPONSE" | jq -r '.attributes.url // empty')
+
+          if [ -z "$UPLOAD_URL" ]; then
+            echo "::error::Failed to retrieve upload URL from Pelican API."
+            exit 1
+          fi
+
+          echo "Uploading $FILE_NAME to destination directory .cache/Server..."
+          curl -s -f -X POST "${UPLOAD_URL}&directory=.cache/Server" \
+            -H "Authorization: Bearer ${PELICAN_API_TOKEN}" \
+            -F "files=@${FILE_NAME}"
+
+          echo "File uploaded successfully."
+
+      - name: Broadcast Console Messages & Countdown
+        env:
+          PELICAN_FQDN: ${{ secrets.PELICAN_FQDN }}
+          PELICAN_API_TOKEN: ${{ secrets.PELICAN_API_TOKEN }}
+          PELICAN_SERVER_UUID: ${{ secrets.PELICAN_SERVER_UUID }}
+        run: |
+          CLEAN_FQDN=$(echo "${PELICAN_FQDN}" | sed -e 's|^https://||' -e 's|^http://||' -e 's|/$||')
+
+          # Extract single-line commit message and sanitize quotes
+          COMMIT_MSG=$(git log -1 --pretty=%B | head -n 1 | tr -d '"\r\n\\')
+          if [ -z "$COMMIT_MSG" ]; then
+            COMMIT_MSG="Sandbox configuration update"
+          fi
+
+          send_console_cmd() {
+            local cmd_text="$1"
+            curl -s -f -X POST \
+              "https://${CLEAN_FQDN}/api/client/servers/${PELICAN_SERVER_UUID}/command" \
+              -H "Authorization: Bearer ${PELICAN_API_TOKEN}" \
+              -H "Content-Type: application/json" \
+              -H "Accept: application/json" \
+              -d "{\"command\": \"$cmd_text\"}"
+          }
+
+          echo "Broadcasting initial 5-minute warning..."
+          send_console_cmd "servermsg \"Server restarting in 5 minutes for Sandbox update: ${COMMIT_MSG}\""
+          sleep 180
+
+          echo "Broadcasting 2-minute warning..."
+          send_console_cmd "servermsg \"Server restarting in 2 minutes for Sandbox update.\""
+          sleep 60
+
+          echo "Broadcasting 60-second warning..."
+          send_console_cmd "servermsg \"Server restarting in 60 seconds! Please find a safe spot to logout.\""
+          sleep 60
+
+      - name: Send Server Restart Signal
+        env:
+          PELICAN_FQDN: ${{ secrets.PELICAN_FQDN }}
+          PELICAN_API_TOKEN: ${{ secrets.PELICAN_API_TOKEN }}
+          PELICAN_SERVER_UUID: ${{ secrets.PELICAN_SERVER_UUID }}
+        run: |
+          CLEAN_FQDN=$(echo "${PELICAN_FQDN}" | sed -e 's|^https://||' -e 's|^http://||' -e 's|/$||')
+
+          echo "Issuing restart command..."
+          curl -s -f -X POST \
+            "https://${CLEAN_FQDN}/api/client/servers/${PELICAN_SERVER_UUID}/power" \
+            -H "Authorization: Bearer ${PELICAN_API_TOKEN}" \
+            -H "Content-Type: application/json" \
+            -H "Accept: application/json" \
+            -d '{"signal": "restart"}'
+
+          echo "Restart action successfully triggered."
