@@ -69,12 +69,16 @@ jobs:
 
           send_console_cmd() {
             local cmd_text="$1"
+            
+            # Safely generate valid JSON payload using jq
+            PAYLOAD=$(jq -n --arg cmd "$cmd_text" '{command: $cmd}')
+
             curl -s -f -X POST \
               "https://${CLEAN_FQDN}/api/client/servers/${PELICAN_SERVER_UUID}/command" \
               -H "Authorization: Bearer ${PELICAN_API_TOKEN}" \
               -H "Content-Type: application/json" \
               -H "Accept: application/json" \
-              -d "{\"command\": \"$cmd_text\"}"
+              -d "$PAYLOAD"
           }
 
           echo "Broadcasting initial 5-minute warning..."
