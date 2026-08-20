@@ -1017,4 +1017,7 @@ SandboxVars = {
         -- Rate at which Glassmaking skill levels up. Min: 0.00 Max: 1000.00 Default: 1.00
         Glassmaking = 1.0,
     },
+    PZ_Map = {
+        SendPlayerPositions = false,
+    },
 }
